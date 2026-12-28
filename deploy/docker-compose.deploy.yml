@@ -1,0 +1,21 @@
+services:
+  ticketflow-api:
+    image: ${API_IMAGE:?API_IMAGE digest is required}
+    restart: unless-stopped
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Production
+      - ENVIRONMENT_NAME=${ENVIRONMENT_NAME:-Staging}
+      - RELEASE_TAG=${RELEASE_TAG:?RELEASE_TAG is required}
+      - GIT_SHA=${GIT_SHA:?GIT_SHA is required}
+      - DEPLOYED_AT=${DEPLOYED_AT:-unknown}
+    ports:
+      - "127.0.0.1:5001:8080"
+
+  ticketflow-web:
+    image: ${WEB_IMAGE:?WEB_IMAGE digest is required}
+    restart: unless-stopped
+    volumes:
+      # Mount directory (NOT single file!) to avoid Docker inode pitfall when updating config.json
+      - ./config:/usr/share/nginx/html/assets:ro
+    ports:
+      - "127.0.0.1:5101:80"

@@ -1,0 +1,20 @@
+# Quick local smoke-test ONLY (builds locally).
+# NEVER use `docker compose build` on Staging or Production VPS!
+services:
+  ticketflow-api:
+    build:
+      context: ..
+      dockerfile: src/TicketFlow.Api/Dockerfile
+    environment:
+      - ENVIRONMENT_NAME=LocalDocker
+      - RELEASE_TAG=local-dev
+      - GIT_SHA=local
+    ports:
+      - "127.0.0.1:5000:8080"
+
+  ticketflow-web:
+    build:
+      context: ..
+      dockerfile: src/ticketflow-web/Dockerfile
+    ports:
+      - "127.0.0.1:4200:80"

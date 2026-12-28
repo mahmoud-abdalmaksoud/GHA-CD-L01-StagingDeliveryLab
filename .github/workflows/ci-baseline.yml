@@ -1,0 +1,108 @@
+name: CI Baseline (Build, Push by Digest & Release)
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag to build (e.g. v1.0.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  test-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine release metadata
+        id: meta
+        run: |
+          TAG="${{ github.event.inputs.release_tag || github.ref_name }}"
+          OWNER_LOWER="$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "owner=$OWNER_LOWER" >> "$GITHUB_OUTPUT"
+          echo "sha=${{ github.sha }}" >> "$GITHUB_OUTPUT"
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Run API unit & integration tests
+        run: dotnet test tests/TicketFlow.Api.Tests/TicketFlow.Api.Tests.csproj -c Release
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build & push TicketFlow.Api image
+        id: push_api
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: src/TicketFlow.Api/Dockerfile
+          push: true
+          tags: ${{ env.REGISTRY }}/${{ steps.meta.outputs.owner }}/ticketflow-api:${{ steps.meta.outputs.tag }}
+
+      - name: Build & push ticketflow-web image (Build Once!)
+        id: push_web
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: src/ticketflow-web/Dockerfile
+          push: true
+          tags: ${{ env.REGISTRY }}/${{ steps.meta.outputs.owner }}/ticketflow-web:${{ steps.meta.outputs.tag }}
+
+      - name: Generate immutable release-manifest.json
+        run: |
+          API_IMAGE="${{ env.REGISTRY }}/${{ steps.meta.outputs.owner }}/ticketflow-api"
+          WEB_IMAGE="${{ env.REGISTRY }}/${{ steps.meta.outputs.owner }}/ticketflow-web"
+          jq -n \
+            --arg tag "${{ steps.meta.outputs.tag }}" \
+            --arg sha "${{ steps.meta.outputs.sha }}" \
+            --arg api_image "${API_IMAGE}@${{ steps.push_api.outputs.digest }}" \
+            --arg web_image "${WEB_IMAGE}@${{ steps.push_web.outputs.digest }}" \
+            --arg api_digest "${{ steps.push_api.outputs.digest }}" \
+            --arg web_digest "${{ steps.push_web.outputs.digest }}" \
+            --arg created_at "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" \
+            '{
+              release_tag: $tag,
+              git_sha: $sha,
+              api_image: $api_image,
+              web_image: $web_image,
+              api_digest: $api_digest,
+              web_digest: $web_digest,
+              created_at: $created_at
+            }' > release-manifest.json
+          cat release-manifest.json
+
+      - name: Create checksums file
+        run: sha256sum release-manifest.json deploy/docker-compose.deploy.yml > SHA256SUMS.txt
+
+      - name: Create GitHub Release (Draft note!)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          gh release create "$TAG" \
+            release-manifest.json \
+            deploy/docker-compose.deploy.yml \
+            SHA256SUMS.txt \
+            --title "TicketFlow $TAG" \
+            --generate-notes \
+            --draft
+          echo "Draft release $TAG created! Publish it manually in GitHub UI to trigger cd-staging.yml." >> "$GITHUB_STEP_SUMMARY"

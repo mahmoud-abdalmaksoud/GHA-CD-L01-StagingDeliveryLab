@@ -1,0 +1,5 @@
+{
+  "environmentName": "LOCAL",
+  "bannerText": "Running locally with default assets/config.json",
+  "badgeColor": "#3b82f6"
+}

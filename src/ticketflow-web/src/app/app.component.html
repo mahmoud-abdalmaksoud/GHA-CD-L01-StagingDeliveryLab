@@ -1,0 +1,43 @@
+<div class="container">
+  <header class="header">
+    <div>
+      <h1>TicketFlow</h1>
+      <p class="subtitle">Lesson 01 — Build Once, Deploy to Staging VPS</p>
+    </div>
+    <span class="env-badge" [style.background]="config.badgeColor">
+      {{ config.environmentName }}
+    </span>
+  </header>
+
+  <section class="banner" *ngIf="config.bannerText">
+    {{ config.bannerText }}
+  </section>
+
+  <section class="card" *ngIf="version">
+    <h2>API Runtime Identity (<code>/api/version</code>)</h2>
+    <div class="meta-grid">
+      <div><strong>Release Tag:</strong> {{ version.releaseTag }}</div>
+      <div><strong>Git SHA:</strong> <code>{{ version.gitSha }}</code></div>
+      <div><strong>API Env:</strong> {{ version.environment }}</div>
+      <div><strong>Deployed At:</strong> {{ version.deployedAt }}</div>
+      <div><strong>Container:</strong> <code>{{ version.machineName }}</code></div>
+    </div>
+  </section>
+
+  <p class="error" *ngIf="errorMessage">{{ errorMessage }}</p>
+
+  <section class="events-grid">
+    <article class="card event-card" *ngFor="let ev of events">
+      <div class="event-top">
+        <span class="category">{{ ev.category }}</span>
+        <span class="price">{{ ev.priceEgp === 0 ? 'Free' : ev.priceEgp + ' EGP' }}</span>
+      </div>
+      <h3>{{ ev.title }}</h3>
+      <p class="venue">{{ ev.venue }}</p>
+      <div class="event-bottom">
+        <span>{{ ev.date }}</span>
+        <span>{{ ev.availableTickets }} seats left</span>
+      </div>
+    </article>
+  </section>
+</div>

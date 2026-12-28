@@ -1,0 +1,12 @@
+bin/
+obj/
+node_modules/
+dist/
+.angular/
+.env
+*.pem
+*_ed25519
+*.pub
+*.bak
+.DS_Store
+Thumbs.db

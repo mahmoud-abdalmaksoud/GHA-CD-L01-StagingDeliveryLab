@@ -1,0 +1,5 @@
+{
+  "environmentName": "STAGING",
+  "bannerText": "Staging VPS — Immutable Release Candidate (Build-Once Angular Image)",
+  "badgeColor": "#f59e0b"
+}

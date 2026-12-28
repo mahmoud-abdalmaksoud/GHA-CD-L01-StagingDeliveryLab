@@ -1,20 +1,16 @@
 name: CD - Deploy to Staging VPS
 
-# TODO (Milestone 3):
-# Add the release trigger so this workflow runs ONLY when a GitHub Release is published.
-# Also add workflow_dispatch with a release_tag input so you can re-deploy any existing release.
-# Reference: GHA Ch.9 §9.1.2 (Listing 9.1, p. 171)
-
 on:
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       release_tag:
         description: 'Existing GitHub Release tag to deploy (e.g. v1.0.0)'
         required: true
         type: string
-  # TODO: Add release: types: [published]
 
-# Least-privilege permissions (needed for gh release download)
+# Least-privilege permissions (needed for gh release download & checkout)
 permissions:
   contents: read
 
@@ -22,6 +18,9 @@ jobs:
   deploy-staging:
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout deploy config & scripts only (no build!)
+        uses: actions/checkout@v4
+
       - name: Resolve release tag
         id: rel
         run: |
@@ -29,24 +28,102 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "Target Release Tag: $TAG"
 
-      # TODO (Milestone 3): Download release assets using `gh release download`
-      #   - release-manifest.json
-      #   - docker-compose.deploy.yml
-      #   - SHA256SUMS.txt
-      #   - Verify integrity with `sha256sum -c SHA256SUMS.txt` (handle path if needed)
-      #   Reference: GHA Ch.9 §9.1.3 (Listing 9.2 modernized with gh CLI)
+      - name: Download release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p release-assets
+          gh release download "${{ steps.rel.outputs.tag }}" \
+            --dir release-assets \
+            --pattern "release-manifest.json" \
+            --pattern "docker-compose.deploy.yml" \
+            --pattern "SHA256SUMS.txt" \
+            --clobber
+          ls -la release-assets
 
-      # TODO (Milestone 3): Extract API_IMAGE, WEB_IMAGE, GIT_SHA from release-manifest.json using jq
+      - name: Verify release asset integrity (SHA256SUMS.txt)
+        run: |
+          cd release-assets
+          sed 's|  deploy/|  |' SHA256SUMS.txt | sha256sum -c -
 
-      # TODO (Milestone 3): Configure SSH securely (NEVER use StrictHostKeyChecking=no!)
-      #   - Write secrets.STAGING_SSH_KEY to ~/.ssh/id_ed25519 (chmod 600)
-      #   - Write secrets.STAGING_SSH_KNOWN_HOSTS to ~/.ssh/known_hosts (chmod 644)
+      - name: Extract immutable image digests from release-manifest.json
+        id: manifest
+        run: |
+          API_IMAGE="$(jq -r '.api_image' release-assets/release-manifest.json)"
+          WEB_IMAGE="$(jq -r '.web_image' release-assets/release-manifest.json)"
+          GIT_SHA="$(jq -r '.git_sha' release-assets/release-manifest.json)"
+          if [ -z "$API_IMAGE" ] || [ -z "$WEB_IMAGE" ] || [ -z "$GIT_SHA" ] || [ "$API_IMAGE" = "null" ] || [ "$WEB_IMAGE" = "null" ]; then
+            echo "ERROR: Invalid release-manifest.json"
+            exit 1
+          fi
+          echo "api_image=$API_IMAGE" >> "$GITHUB_OUTPUT"
+          echo "web_image=$WEB_IMAGE" >> "$GITHUB_OUTPUT"
+          echo "git_sha=$GIT_SHA" >> "$GITHUB_OUTPUT"
+          cat release-assets/release-manifest.json
 
-      # TODO (Milestone 3): Copy release files + deploy/config/staging.config.json + deploy/scripts/deploy-staging.sh
-      #   to /opt/ticketflow/releases/<TAG>/ on Staging VPS (hint: checkout deploy/ files first or include in release)
+      - name: Configure SSH securely (strict host key checking)
+        env:
+          STAGING_SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          STAGING_SSH_KNOWN_HOSTS: ${{ secrets.STAGING_SSH_KNOWN_HOSTS }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$STAGING_SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$STAGING_SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
 
-      # TODO (Milestone 3): Execute deploy-staging.sh over SSH with:
-      #   - RELEASE_TAG, GIT_SHA, API_IMAGE, WEB_IMAGE, ENVIRONMENT_NAME=Staging
+      - name: Copy release contract & deploy script to Staging VPS
+        env:
+          VPS_HOST: ${{ secrets.STAGING_VPS_HOST }}
+          VPS_USER: ${{ secrets.STAGING_VPS_USER }}
+          RELEASE_TAG: ${{ steps.rel.outputs.tag }}
+        run: |
+          REMOTE_DIR="/opt/ticketflow/releases/${RELEASE_TAG}"
+          ssh -i ~/.ssh/id_ed25519 -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes \
+            "${VPS_USER}@${VPS_HOST}" "mkdir -p '${REMOTE_DIR}/config'"
 
-      # TODO (Milestone 3): Write a clear deployment summary to $GITHUB_STEP_SUMMARY
-      #   including tag, git SHA, API digest, Web digest, and Staging URL.
+          scp -i ~/.ssh/id_ed25519 -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes \
+            release-assets/docker-compose.deploy.yml \
+            release-assets/release-manifest.json \
+            release-assets/SHA256SUMS.txt \
+            "${VPS_USER}@${VPS_HOST}:${REMOTE_DIR}/"
+
+          scp -i ~/.ssh/id_ed25519 -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes \
+            deploy/config/staging.config.json \
+            "${VPS_USER}@${VPS_HOST}:${REMOTE_DIR}/config/config.json"
+
+          scp -i ~/.ssh/id_ed25519 -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes \
+            deploy/scripts/deploy-staging.sh \
+            "${VPS_USER}@${VPS_HOST}:${REMOTE_DIR}/deploy-staging.sh"
+
+      - name: Execute remote deployment on Staging VPS
+        env:
+          VPS_HOST: ${{ secrets.STAGING_VPS_HOST }}
+          VPS_USER: ${{ secrets.STAGING_VPS_USER }}
+          RELEASE_TAG: ${{ steps.rel.outputs.tag }}
+          GIT_SHA: ${{ steps.manifest.outputs.git_sha }}
+          API_IMAGE: ${{ steps.manifest.outputs.api_image }}
+          WEB_IMAGE: ${{ steps.manifest.outputs.web_image }}
+        run: |
+          REMOTE_DIR="/opt/ticketflow/releases/${RELEASE_TAG}"
+          ssh -i ~/.ssh/id_ed25519 -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes \
+            "${VPS_USER}@${VPS_HOST}" \
+            "sed -i 's/\r\$//' '${REMOTE_DIR}/deploy-staging.sh' && chmod +x '${REMOTE_DIR}/deploy-staging.sh' && RELEASE_TAG='${RELEASE_TAG}' GIT_SHA='${GIT_SHA}' API_IMAGE='${API_IMAGE}' WEB_IMAGE='${WEB_IMAGE}' ENVIRONMENT_NAME='Staging' DEPLOYED_BY='${{ github.actor }}' bash '${REMOTE_DIR}/deploy-staging.sh'"
+
+      - name: Write deployment summary
+        env:
+          VPS_HOST: ${{ secrets.STAGING_VPS_HOST }}
+        run: |
+          {
+            echo "## TicketFlow Staging Deployment Summary"
+            echo ""
+            echo "| Field | Value |"
+            echo "|---|---|"
+            echo "| **Release Tag** | \`${{ steps.rel.outputs.tag }}\` |"
+            echo "| **Git SHA** | \`${{ steps.manifest.outputs.git_sha }}\` |"
+            echo "| **API Image (Digest)** | \`${{ steps.manifest.outputs.api_image }}\` |"
+            echo "| **Web Image (Digest)** | \`${{ steps.manifest.outputs.web_image }}\` |"
+            echo "| **Environment** | Staging |"
+            echo "| **Triggered By** | \`${{ github.actor }}\` (\`${{ github.event_name }}\`) |"
+            echo "| **Staging URL** | http://${VPS_HOST} |"
+          } >> "$GITHUB_STEP_SUMMARY"

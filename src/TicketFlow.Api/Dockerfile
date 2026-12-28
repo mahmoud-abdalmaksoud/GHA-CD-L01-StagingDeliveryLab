@@ -11,9 +11,8 @@ RUN dotnet publish src/TicketFlow.Api/TicketFlow.Api.csproj -c Release -o /app/p
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 WORKDIR /app
 
-# Create non-root user
-RUN adduser --disabled-password --gecos "" appuser
-USER appuser
+# Run as built-in non-root user provided by .NET runtime images ($APP_UID / app)
+USER $APP_UID
 
 COPY --from=build /app/publish .
 

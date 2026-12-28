@@ -65,12 +65,12 @@ jobs:
           context: .
           file: src/ticketflow-web/Dockerfile
           push: true
-          tags: ${{ env.REGISTRY }}/${{ steps.meta.outputs.owner }}/ticketflow-web:${{ steps.meta.outputs.tag }}
+          tags: ${{ env.REGISTRY }}/${{ steps.meta.outputs.owner }}/ticketflow-cd-web:${{ steps.meta.outputs.tag }}
 
       - name: Generate immutable release-manifest.json
         run: |
           API_IMAGE="${{ env.REGISTRY }}/${{ steps.meta.outputs.owner }}/ticketflow-api"
-          WEB_IMAGE="${{ env.REGISTRY }}/${{ steps.meta.outputs.owner }}/ticketflow-web"
+          WEB_IMAGE="${{ env.REGISTRY }}/${{ steps.meta.outputs.owner }}/ticketflow-cd-web"
           jq -n \
             --arg tag "${{ steps.meta.outputs.tag }}" \
             --arg sha "${{ steps.meta.outputs.sha }}" \
